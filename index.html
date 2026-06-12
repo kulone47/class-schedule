@@ -1,0 +1,302 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>ตารางเรียนกลุ่ม</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { background: #0F172A; color: #E2E8F0; font-family: 'Inter', sans-serif; min-height: 100vh; }
+    button { cursor: pointer; }
+    input, select { outline: none; }
+    #loading { display: flex; align-items: center; justify-content: center; height: 100vh; font-size: 16px; color: #64748B; }
+  </style>
+</head>
+<body>
+  <div id="loading">⏳ กำลังโหลด...</div>
+  <div id="app" style="display:none"></div>
+
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
+    import { getDatabase, ref, onValue, set, push, remove } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js";
+
+    // ===== Firebase Config =====
+    const firebaseConfig = {
+      apiKey: "AIzaSyDkK-m-4zwqdDU9In1MmkxlJ8FWAKxRTGo",
+      authDomain: "class-schedule-4b483.firebaseapp.com",
+      databaseURL: "https://class-schedule-4b483-default-rtdb.firebaseio.com",
+      projectId: "class-schedule-4b483",
+      storageBucket: "class-schedule-4b483.firebasestorage.app",
+      messagingSenderId: "148444665477",
+      appId: "1:148444665477:web:87ac6efa4aef0d6ca5bbec",
+    };
+
+    const app = initializeApp(firebaseConfig);
+    const db = getDatabase(app);
+
+    // ===== Constants =====
+    const DAYS = ["จันทร์", "อังคาร", "พุธ", "พฤหัสบดี", "ศุกร์"];
+    const HOURS = Array.from({ length: 10 }, (_, i) => i + 8);
+    const COLORS = [
+      { bg: "#1E40AF", text: "#93C5FD" },
+      { bg: "#065F46", text: "#6EE7B7" },
+      { bg: "#7C3AED", text: "#C4B5FD" },
+      { bg: "#B45309", text: "#FCD34D" },
+      { bg: "#BE123C", text: "#FDA4AF" },
+      { bg: "#0E7490", text: "#67E8F9" },
+      { bg: "#4D7C0F", text: "#BEF264" },
+      { bg: "#6B21A8", text: "#D8B4FE" },
+    ];
+
+    // ===== State =====
+    let subjects = {};
+    let reminders = {};
+    let currentTab = "schedule";
+    let modal = null;
+    let editKey = null;
+    let form = {};
+
+    // ===== Firebase listeners =====
+    onValue(ref(db, "subjects"), snap => {
+      subjects = snap.val() || {};
+      render();
+    });
+    onValue(ref(db, "reminders"), snap => {
+      reminders = snap.val() || {};
+      render();
+    });
+
+    // ===== Helpers =====
+    function getSubjectsAt(day, hour) {
+      return Object.entries(subjects).filter(([, s]) =>
+        s.day === day && s.startHour <= hour && hour < s.endHour
+      );
+    }
+
+    function saveSubject() {
+      if (!form.name || !form.name.trim()) return;
+      const data = {
+        name: form.name.trim(),
+        room: form.room || "",
+        day: Number(form.day ?? 0),
+        startHour: Number(form.startHour ?? 8),
+        endHour: Number(form.endHour ?? 9),
+        colorIdx: Number(form.colorIdx ?? 0),
+      };
+      if (modal === "addSubject") {
+        push(ref(db, "subjects"), data);
+      } else {
+        set(ref(db, `subjects/${editKey}`), data);
+      }
+      closeModal();
+    }
+
+    function deleteSubject(key) {
+      remove(ref(db, `subjects/${key}`));
+    }
+
+    function saveReminder() {
+      if (!form.title || !form.title.trim()) return;
+      push(ref(db, "reminders"), {
+        title: form.title.trim(),
+        date: form.date || "",
+        note: form.note || "",
+      });
+      closeModal();
+    }
+
+    function deleteReminder(key) {
+      remove(ref(db, `reminders/${key}`));
+    }
+
+    function openModal(type, key = null) {
+      modal = type;
+      editKey = key;
+      if (type === "addSubject") form = { name: "", room: "", day: 0, startHour: 8, endHour: 9, colorIdx: 0 };
+      else if (type === "editSubject") form = { ...subjects[key] };
+      else form = { title: "", date: "", note: "" };
+      render();
+    }
+
+    function closeModal() { modal = null; editKey = null; form = {}; render(); }
+    function setTab(t) { currentTab = t; render(); }
+
+    // ===== Input Style =====
+    const IS = `display:block;width:100%;margin-top:5px;background:#0F172A;border:1px solid #334155;border-radius:7px;color:#E2E8F0;padding:8px 10px;font-size:13px;font-family:inherit;`;
+
+    // ===== Render =====
+    function render() {
+      document.getElementById("loading").style.display = "none";
+      document.getElementById("app").style.display = "block";
+
+      const reminderList = Object.entries(reminders).sort((a, b) => a[1].date.localeCompare(b[1].date));
+      const reminderCount = Object.keys(reminders).length;
+
+      let html = `
+      <div style="background:#1E293B;border-bottom:1px solid #334155;padding:16px 24px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
+        <div>
+          <div style="font-size:20px;font-weight:700;color:#F8FAFC;">📚 ตารางเรียนกลุ่ม</div>
+          <div style="font-size:12px;color:#64748B;margin-top:2px;">แชร์และจัดการตารางร่วมกัน · Real-time</div>
+        </div>
+        <div style="display:flex;gap:8px;">
+          <button onclick="setTab('schedule')" style="padding:8px 16px;border-radius:8px;border:none;font-size:13px;font-weight:600;background:${currentTab==='schedule'?'#38BDF8':'#334155'};color:${currentTab==='schedule'?'#0F172A':'#94A3B8'};">ตารางเรียน</button>
+          <button onclick="setTab('reminders')" style="padding:8px 16px;border-radius:8px;border:none;font-size:13px;font-weight:600;background:${currentTab==='reminders'?'#38BDF8':'#334155'};color:${currentTab==='reminders'?'#0F172A':'#94A3B8'};">นัดหมาย ${reminderCount > 0 ? `<span style="background:#EF4444;color:#fff;border-radius:99px;padding:1px 6px;font-size:10px;margin-left:4px;">${reminderCount}</span>` : ''}</button>
+        </div>
+      </div>
+      <div style="padding:24px;">`;
+
+      if (currentTab === "schedule") {
+        html += `
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;">
+          <div style="font-size:14px;color:#94A3B8;">ภาคเรียนที่ 1/2569</div>
+          <button onclick="openModal('addSubject')" style="background:#38BDF8;color:#0F172A;border:none;border-radius:8px;padding:8px 18px;font-size:13px;font-weight:700;">+ เพิ่มวิชา</button>
+        </div>
+        <div style="background:#1E293B;border-radius:12px;overflow:auto;border:1px solid #334155;">
+          <div style="display:grid;grid-template-columns:56px repeat(5,1fr);min-width:500px;border-bottom:1px solid #334155;">
+            <div style="padding:12px 8px;text-align:center;font-size:11px;color:#475569;">เวลา</div>
+            ${DAYS.map(d => `<div style="padding:12px 8px;text-align:center;font-size:13px;font-weight:600;color:#CBD5E1;">${d}</div>`).join("")}
+          </div>`;
+
+        HOURS.forEach(hour => {
+          html += `<div style="display:grid;grid-template-columns:56px repeat(5,1fr);min-width:500px;border-bottom:1px solid #1E293B;min-height:56px;">
+            <div style="padding:10px 4px;text-align:center;font-size:11px;color:#475569;border-right:1px solid #334155;">${hour}:00</div>`;
+          DAYS.forEach((_, di) => {
+            const subs = getSubjectsAt(di, hour);
+            html += `<div style="padding:4px;border-right:${di<4?'1px solid #334155':'none'};display:flex;flex-direction:column;gap:3px;">`;
+            subs.forEach(([key, sub]) => {
+              if (sub.startHour !== hour) return;
+              const col = COLORS[sub.colorIdx % COLORS.length];
+              html += `<div onclick="openModal('editSubject','${key}')" style="background:${col.bg};border-radius:6px;padding:6px 8px;cursor:pointer;border-left:3px solid ${col.text};">
+                <div style="font-size:12px;font-weight:700;color:#F8FAFC;">${sub.name}</div>
+                <div style="font-size:10px;color:${col.text};margin-top:2px;">${sub.room} · ${sub.startHour}:00–${sub.endHour}:00</div>
+              </div>`;
+            });
+            html += `</div>`;
+          });
+          html += `</div>`;
+        });
+
+        html += `</div>`;
+
+        // Subject chips
+        const subEntries = Object.entries(subjects);
+        if (subEntries.length > 0) {
+          html += `<div style="margin-top:20px;">
+            <div style="font-size:13px;font-weight:600;color:#94A3B8;margin-bottom:10px;">วิชาทั้งหมด (${subEntries.length} วิชา)</div>
+            <div style="display:flex;flex-wrap:wrap;gap:8px;">`;
+          subEntries.forEach(([key, sub]) => {
+            const col = COLORS[sub.colorIdx % COLORS.length];
+            html += `<div style="background:#1E293B;border:1px solid ${col.bg};border-radius:8px;padding:8px 12px;display:flex;align-items:center;gap:8px;">
+              <div style="width:10px;height:10px;border-radius:50%;background:${col.text};flex-shrink:0;"></div>
+              <span style="font-size:13px;color:#E2E8F0;">${sub.name}</span>
+              <span style="font-size:11px;color:#64748B;">${DAYS[sub.day]}</span>
+              <button onclick="openModal('editSubject','${key}')" style="background:none;border:none;color:#38BDF8;font-size:11px;padding:0;">แก้ไข</button>
+              <button onclick="deleteSubject('${key}')" style="background:none;border:none;color:#EF4444;font-size:11px;padding:0;">ลบ</button>
+            </div>`;
+          });
+          html += `</div></div>`;
+        }
+      }
+
+      if (currentTab === "reminders") {
+        html += `
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;">
+          <div style="font-size:14px;color:#94A3B8;">นัดหมายและงานที่ต้องทำ</div>
+          <button onclick="openModal('addReminder')" style="background:#38BDF8;color:#0F172A;border:none;border-radius:8px;padding:8px 18px;font-size:13px;font-weight:700;">+ เพิ่มนัดหมาย</button>
+        </div>`;
+        if (reminderList.length === 0) {
+          html += `<div style="text-align:center;color:#475569;padding:60px 0;"><div style="font-size:40px;margin-bottom:12px;">📅</div><div>ยังไม่มีนัดหมาย</div></div>`;
+        }
+        reminderList.forEach(([key, r]) => {
+          const d = new Date(r.date);
+          const diff = Math.ceil((d - new Date()) / 86400000);
+          const urgency = diff <= 3 ? "#EF4444" : diff <= 7 ? "#F59E0B" : "#38BDF8";
+          const label = diff > 0 ? `อีก ${diff} วัน` : diff === 0 ? "วันนี้!" : "ผ่านมาแล้ว";
+          html += `<div style="background:#1E293B;border-radius:10px;padding:14px 16px;border:1px solid #334155;border-left:4px solid ${urgency};display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">
+            <div>
+              <div style="font-size:14px;font-weight:600;color:#F1F5F9;">${r.title}</div>
+              ${r.note ? `<div style="font-size:12px;color:#94A3B8;margin-top:3px;">${r.note}</div>` : ""}
+              <div style="font-size:12px;color:${urgency};margin-top:5px;font-weight:500;">📅 ${r.date} · ${label}</div>
+            </div>
+            <button onclick="deleteReminder('${key}')" style="background:#334155;border:none;border-radius:6px;color:#94A3B8;padding:6px 10px;font-size:12px;">ลบ</button>
+          </div>`;
+        });
+      }
+
+      html += `</div>`;
+
+      // Modal
+      if (modal) {
+        const isSubject = modal === "addSubject" || modal === "editSubject";
+        const title = modal === "addSubject" ? "เพิ่มวิชาใหม่" : modal === "editSubject" ? "แก้ไขวิชา" : "เพิ่มนัดหมาย";
+        html += `<div onclick="closeModal()" style="position:fixed;inset:0;background:rgba(0,0,0,0.7);display:flex;align-items:center;justify-content:center;z-index:100;padding:16px;">
+          <div onclick="event.stopPropagation()" style="background:#1E293B;border-radius:14px;padding:24px;width:100%;max-width:400px;border:1px solid #334155;">
+            <div style="font-size:16px;font-weight:700;color:#F8FAFC;margin-bottom:18px;">${title}</div>`;
+
+        if (isSubject) {
+          html += `
+            <label style="font-size:12px;color:#94A3B8;display:block;margin-bottom:10px;">ชื่อวิชา *
+              <input id="f_name" value="${form.name||''}" oninput="form.name=this.value" placeholder="เช่น วงจรไฟฟ้า" style="${IS}" />
+            </label>
+            <label style="font-size:12px;color:#94A3B8;display:block;margin-bottom:10px;">ห้องเรียน
+              <input id="f_room" value="${form.room||''}" oninput="form.room=this.value" placeholder="เช่น EB-301" style="${IS}" />
+            </label>
+            <label style="font-size:12px;color:#94A3B8;display:block;margin-bottom:10px;">วัน
+              <select id="f_day" onchange="form.day=this.value" style="${IS}">
+                ${DAYS.map((d,i)=>`<option value="${i}" ${Number(form.day??0)===i?'selected':''}>${d}</option>`).join("")}
+              </select>
+            </label>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px;">
+              <label style="font-size:12px;color:#94A3B8;">เริ่ม
+                <select onchange="form.startHour=this.value" style="${IS}">
+                  ${HOURS.map(h=>`<option value="${h}" ${Number(form.startHour??8)===h?'selected':''}>${h}:00</option>`).join("")}
+                </select>
+              </label>
+              <label style="font-size:12px;color:#94A3B8;">สิ้นสุด
+                <select onchange="form.endHour=this.value" style="${IS}">
+                  ${HOURS.map(h=>`<option value="${h}" ${Number(form.endHour??9)===h?'selected':''}>${h}:00</option>`).join("")}
+                </select>
+              </label>
+            </div>
+            <label style="font-size:12px;color:#94A3B8;display:block;margin-bottom:10px;">สีวิชา
+              <div style="display:flex;gap:8px;margin-top:6px;">
+                ${COLORS.map((c,i)=>`<div onclick="form.colorIdx=${i};render()" style="width:24px;height:24px;border-radius:50%;background:${c.text};cursor:pointer;border:${Number(form.colorIdx??0)===i?'3px solid #F8FAFC':'3px solid transparent'};"></div>`).join("")}
+              </div>
+            </label>`;
+        } else {
+          html += `
+            <label style="font-size:12px;color:#94A3B8;display:block;margin-bottom:10px;">หัวข้อ *
+              <input value="${form.title||''}" oninput="form.title=this.value" placeholder="เช่น ส่งรายงาน" style="${IS}" />
+            </label>
+            <label style="font-size:12px;color:#94A3B8;display:block;margin-bottom:10px;">วันที่
+              <input type="date" value="${form.date||''}" oninput="form.date=this.value" style="${IS}" />
+            </label>
+            <label style="font-size:12px;color:#94A3B8;display:block;margin-bottom:10px;">หมายเหตุ
+              <input value="${form.note||''}" oninput="form.note=this.value" placeholder="รายละเอียดเพิ่มเติม" style="${IS}" />
+            </label>`;
+        }
+
+        html += `
+            <div style="display:flex;gap:10px;margin-top:20px;">
+              <button onclick="closeModal()" style="flex:1;background:#334155;color:#94A3B8;border:none;border-radius:8px;padding:10px;font-size:13px;">ยกเลิก</button>
+              <button onclick="${isSubject?'saveSubject':'saveReminder'}()" style="flex:1;background:#38BDF8;color:#0F172A;border:none;border-radius:8px;padding:10px;font-size:13px;font-weight:700;">บันทึก</button>
+            </div>
+          </div>
+        </div>`;
+      }
+
+      document.getElementById("app").innerHTML = html;
+    }
+
+    // Expose to global
+    window.setTab = setTab;
+    window.openModal = openModal;
+    window.closeModal = closeModal;
+    window.saveSubject = saveSubject;
+    window.deleteSubject = deleteSubject;
+    window.saveReminder = saveReminder;
+    window.deleteReminder = deleteReminder;
+    window.form = form;
+  </script>
+</body>
+</html>
